@@ -34,3 +34,21 @@ build/linux/qlayout.png
 profile.stats
 tests/composite_page1.jpeg
 QLayout-1.2.0.dmg
+
+# CEWE MCP server: never commit private projects, photos, working copies or backups
+*.mcf
+*.mcfx
+*.xmcf/
+*-mcp/
+*-mcp.xmcf/
+*.mcp-extracted/
+.cewe-mcp-backups/
+*.mcp-tmp
+*.jpg
+*.jpeg
+*.JPG
+*.JPEG
+*.heic
+*.HEIC
+.venv/
+*.egg-info/

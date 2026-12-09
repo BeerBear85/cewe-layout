@@ -16,6 +16,12 @@ Recover and modernise old photobooks. I have PDF files of photo-books from old s
 
 As part of this secondary purpose, you can also merge two .mcf photobook files into a single photo-book. Currently rescaling & merging photobooks creates an entirely new photobook and you will lose any fancy formatting you may have applied to photos, text, etc.  (As such this is more limiting than the layout optimisation described above)
 
+**AI assistant (MCP server)**
+
+This fork adds a local MCP server so an AI assistant (Claude Desktop, Codex CLI, …) can open, preview, edit and
+create CEWE photo books from natural-language requests. See [`docs/MCP_SERVER.md`](docs/MCP_SERVER.md) for
+installation on Windows, client configuration, example prompts and known limitations.
+
 **Quickstart**
 
 1. Create a virtual environment and install dependencies:

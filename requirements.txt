@@ -5,6 +5,8 @@ numpy>=1.19.0
 reportlab>=3.6.0
 imagehash>=4.3.0
 pillow-heif>=0.10.0
+# MCP server (cewe_layout/mcp_server)
+mcp>=2.0,<3
 
 # Optional: Drag-and-drop support
 # macOS: PyObjC provides native drag-and-drop with Photos app file promises
