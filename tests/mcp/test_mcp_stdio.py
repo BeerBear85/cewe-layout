@@ -49,5 +49,10 @@ def test_stdio_server_end_to_end(tmp_path):
                 assert "does not exist" in err.content[0].text
                 saved = _payload(await s.call_tool("save_book", {"allow_while_cewe_running": True}))
                 assert saved["saved"].endswith("Holiday-mcp.xmcf")
+                # Simulate CEWE saving the same file: the next tool result carries a warning
+                mcf = Path(saved["saved"]) / "data.mcf"
+                mcf.write_text(mcf.read_text(encoding="utf-8").replace("TEST_A4", "CEWE_A4"), encoding="utf-8")
+                page = _payload(await s.call_tool("get_page", {"page": "4"}))
+                assert "warning_file_changed_on_disk" in page
 
     anyio.run(run)

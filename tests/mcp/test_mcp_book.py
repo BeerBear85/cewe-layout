@@ -208,12 +208,40 @@ def test_lost_update_protection(xmcf):
     assert res["backup"] and Path(res["backup"]).read_text(encoding="utf-8").count("CHANGED_BY_CEWE") == 1
 
 
-def test_refuses_save_while_cewe_running(xmcf, monkeypatch):
+def test_cewe_running_policy(xmcf, monkeypatch):
     book = open_copy(xmcf)
-    monkeypatch.setattr(project_io, "running_cewe_processes", lambda: ["CEWE MEIN FOTOBUCH.exe"])
+    monkeypatch.setattr(project_io, "running_cewe_processes", lambda: ["CEWE Fotobog.exe"])
+    assert "CEWE is running" in book.save()["warnings"][0]          # default: warn
+    monkeypatch.setenv("CEWE_MCP_WHEN_CEWE_RUNNING", "refuse")
     with pytest.raises(project_io.CeweRunningError):
         book.save()
     assert book.save(allow_while_cewe_running=True)["warnings"]
+
+
+def test_refuses_when_file_held_open(xmcf, monkeypatch):
+    book = open_copy(xmcf)
+    monkeypatch.setattr(project_io, "file_in_use", lambda p: True)
+    with pytest.raises(project_io.CeweRunningError):
+        book.save()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing semantics")
+def test_file_in_use_windows(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+    f = tmp_path / "x.mcfx"
+    f.write_bytes(b"x")
+    assert project_io.file_in_use(f) is False
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    h = k32.CreateFileW(str(f), 0x80000000, 1, None, 3, 0x80, None)   # opened like an editor would
+    try:
+        assert project_io.file_in_use(f) is True
+    finally:
+        k32.CloseHandle(h)
+    assert project_io.file_in_use(f) is False
 
 
 def test_undo_restores_ids(xmcf):

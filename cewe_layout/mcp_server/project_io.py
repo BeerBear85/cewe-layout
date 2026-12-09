@@ -399,3 +399,35 @@ def running_cewe_processes() -> list[str]:
                    if n.lower() not in me and not n.lower().startswith(("cewe-mcp", "cewe_mcp", "cewe-layout"))
                    and any(p in n.lower() for p in pats)})
     return hits
+
+
+def file_in_use(path: Path) -> Optional[bool]:
+    """True if another process holds the file open without sharing (Windows only, else None).
+
+    Uses CreateFileW with share mode 0, which fails with ERROR_SHARING_VIOLATION (32) when any other
+    process has the file open. Non-destructive: the handle is closed immediately.
+    """
+    if not sys.platform.startswith("win"):
+        return None
+    path = Path(path)
+    if not path.is_file():
+        return None
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    GENERIC_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL = 0x80000000, 3, 0x80
+    h = k32.CreateFileW(str(path), GENERIC_READ, 0, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
+    INVALID = wintypes.HANDLE(-1).value
+    if h == INVALID or h is None:
+        return ctypes.get_last_error() == 32
+    k32.CloseHandle(h)
+    return False
+
+
+def when_cewe_running_policy() -> str:
+    """'warn' (default: save, but report) or 'refuse' (env CEWE_MCP_WHEN_CEWE_RUNNING)."""
+    v = os.environ.get("CEWE_MCP_WHEN_CEWE_RUNNING", "warn").strip().lower()
+    return v if v in ("warn", "refuse") else "warn"

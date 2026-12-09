@@ -10,6 +10,7 @@ import sys
 from typing import Any, Optional
 
 import functools
+from pathlib import Path
 
 try:  # MCP Python SDK 2.x
     from mcp.server.mcpserver import MCPServer as _Server, Image
@@ -49,9 +50,21 @@ def tool(**kwargs):
         @functools.wraps(fn)
         def wrapper(*a, **kw):
             try:
-                return fn(*a, **kw)
+                result = fn(*a, **kw)
             except _USER_ERRORS as e:
                 raise ToolError(f"{type(e).__name__}: {e}") from e
+            b = _state["book"]
+            if isinstance(result, dict) and b is not None and fn.__name__ not in ("save_book", "reload_book"):
+                try:
+                    changed = project_io.check_unchanged(b.loc)
+                except OSError:
+                    changed = None
+                if changed:
+                    result["warning_file_changed_on_disk"] = (
+                        changed + " Probably saved from CEWE. Ask the user whether to reload_book (keep CEWE's "
+                        "version, lose unsaved assistant edits) or save_book(force=true) (keep the assistant's "
+                        "version).")
+            return result
         return mcp.tool(**kwargs)(wrapper)
     return deco
 
@@ -287,7 +300,9 @@ def save_book(force: bool = False, allow_while_cewe_running: bool = False) -> di
     """Write the open book to disk (atomic write, timestamped backup in .cewe-mcp-backups).
 
     Refuses if the file was changed by another program since it was opened (use reload_book, or
-    force=true to overwrite) and, by default, while the CEWE editor is running.
+    force=true to overwrite) or if the file is held open by CEWE. While CEWE is running it saves with a
+    warning (set CEWE_MCP_WHEN_CEWE_RUNNING=refuse to block instead). Tell the user to reopen the book
+    in CEWE afterwards.
     """
     return _book().save(force=force, allow_while_cewe_running=allow_while_cewe_running)
 
@@ -296,8 +311,10 @@ def save_book(force: bool = False, allow_while_cewe_running: bool = False) -> di
 def check_status() -> dict:
     """Show open book, unsaved changes, whether the file changed on disk and whether CEWE is running."""
     b = _state["book"]
-    info: dict[str, Any] = {"cewe_processes": project_io.running_cewe_processes()}
+    info: dict[str, Any] = {"cewe_processes": project_io.running_cewe_processes(),
+                            "when_cewe_running": project_io.when_cewe_running_policy()}
     if b is not None:
+        info["file_open_in_other_program"] = project_io.file_in_use(Path(b.loc.fingerprint["path"]))
         info["project"] = b.loc.describe()
         info["unsaved_changes"] = b.dirty
         info["changed_on_disk"] = project_io.check_unchanged(b.loc)

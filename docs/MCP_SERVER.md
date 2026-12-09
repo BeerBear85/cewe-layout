@@ -22,17 +22,30 @@ the assistant looks at the page (`render_page`), finds the item id, and calls th
 | Ordering and payment | **CEWE app** (always manual) |
 
 The server only touches project files. CEWE keeps an open book in memory and overwrites the whole file
-when it saves, and it does not notice external changes. So: **close the book in CEWE, let the assistant
-edit, then (re)open the book in CEWE.** The server protects you as follows:
+when it saves, and it does not notice external changes.
+
+**Working with CEWE open in parallel** (supported, e.g. with *CEWE Fotobog*):
+
+1. The assistant edits the book and saves (`save_book`).
+2. In CEWE, close that book **without saving** and reopen it to see the changes.
+3. If you edit in CEWE instead, save there; the assistant's next tool result then reports
+   `warning_file_changed_on_disk` and it should `reload_book` before continuing.
+
+Never edit the *same* book in both at the same time: whichever saves last wins (the other version stays in
+`.cewe-mcp-backups/`). The server protects you as follows:
 
 - **Works on a copy by default.** `open_book` copies the project to `<name>-mcp…` next to the original.
 - **Lost-update protection.** The file is fingerprinted (SHA-256) when opened; `save_book` refuses if the
   file was changed by another program in the meantime (e.g. CEWE saved it). Use `reload_book`, or
   `force=true` to overwrite.
-- **CEWE running check.** `save_book` refuses while a CEWE editor process is running
-  (`allow_while_cewe_running=true` overrides it, e.g. when a *different* book is open in CEWE). The
-  process names are matched by substrings (`cewe`, `fotowelt`, `fotobuch`, `fotobog`, …); add your
-  branded app's exe name with the environment variable `CEWE_PROCESS_PATTERNS` (comma separated).
+- **File held open.** On Windows `save_book` refuses when another program holds the project file open
+  (checked with an exclusive, non-destructive open).
+- **CEWE running check.** While a CEWE editor process is running, `save_book` saves but returns a warning
+  telling you to reopen the book in CEWE. Set `CEWE_MCP_WHEN_CEWE_RUNNING=refuse` to block saving instead
+  (`allow_while_cewe_running=true` then overrides it per save). Process names are matched by substrings
+  (`cewe`, `fotowelt`, `fotobuch`, `fotobog`, …); add others with `CEWE_PROCESS_PATTERNS` (comma separated).
+- **Detects CEWE overwriting.** After every tool call the server checks the file's fingerprint; if it
+  changed on disk, the result contains `warning_file_changed_on_disk`.
 - **Atomic saves and backups.** Each save writes a temp file and renames it, after copying the previous
   version to `.cewe-mcp-backups/` (last 20 kept). `undo` reverts up to 30 in-memory steps.
 - **Minimal changes.** The XML is edited in place: only the position/size/crop of items you change, and
@@ -100,7 +113,7 @@ File: `%APPDATA%\Claude\claude_desktop_config.json` (Claude Desktop → Settings
     "cewe-photobook": {
       "command": "C:\\Users\\<you>\\cewe-layout\\.venv\\Scripts\\python.exe",
       "args": ["-m", "cewe_layout.mcp_server"],
-      "env": { "CEWE_PROCESS_PATTERNS": "" }
+      "env": { "CEWE_MCP_WHEN_CEWE_RUNNING": "warn" }
     }
   }
 }
@@ -197,7 +210,7 @@ and can only be created correctly by CEWE. So:
 | Write `.mcfx` | yes (round trip through SQLite) | **not yet – experimental** |
 | New text boxes (Qt rich text) | yes | **not yet** |
 | Spread reordering | yes | **not yet** |
-| Lost-update / running-CEWE checks | yes (simulated) | **not yet** |
+| Lost-update / running-CEWE / file-in-use checks | yes (simulated; file-in-use on Windows) | **not yet** |
 
 The synthetic test projects follow `docs/PHOTOBOOK_STRUCTURE.md`; they are not byte-identical to CEWE
 files. Real-world differences (e.g. extra page elements, other `imagedir` conventions) can show up only

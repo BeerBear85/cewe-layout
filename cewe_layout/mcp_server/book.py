@@ -1054,14 +1054,22 @@ class Book:
     # ------------------------------------------------------------------ saving
     def save(self, force: bool = False, allow_while_cewe_running: bool = False) -> dict:
         warnings = []
+        target = Path(self.loc.fingerprint["path"])
+        if project_io.file_in_use(target):
+            raise project_io.CeweRunningError(
+                f"{target.name} is open in another program (probably CEWE). Close the book in CEWE "
+                "(File > Close, or open another book), then save again.")
         running = project_io.running_cewe_processes()
-        if running and not allow_while_cewe_running:
+        if running and project_io.when_cewe_running_policy() == "refuse" and not allow_while_cewe_running:
             raise project_io.CeweRunningError(
                 "The CEWE editor seems to be running (" + ", ".join(running) + "). CEWE keeps the whole book in "
                 "memory and overwrites the file when it saves, so changes could be lost. Close the book in CEWE "
                 "first, or call save again with allow_while_cewe_running=true if this book is not open there.")
         if running:
-            warnings.append("CEWE was running during save: do not save this book from an older CEWE window.")
+            warnings.append(
+                "CEWE is running. If this book is open in CEWE: close it there WITHOUT saving and reopen it to "
+                "see these changes. Saving the old version in CEWE would overwrite them (the assistant will "
+                "notice and tell you).")
         conflict = project_io.check_unchanged(self.loc)
         if conflict and not force:
             raise project_io.ProjectConflictError(
