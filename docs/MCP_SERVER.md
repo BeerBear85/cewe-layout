@@ -7,10 +7,9 @@ It reuses QLayout's parser, layout algorithms and file-writing helpers; the QLay
 You describe changes in natural language, for example *"make the photo of the children larger on page 8"*;
 the assistant looks at the page (`render_page`), finds the item id, and calls the edit tools.
 
-> **Status (first version, December 2026):** all functionality is covered by automated tests on
-> *synthetic* projects. It has **not yet been verified with the CEWE application**: see
-> [Compatibility](#compatibility-what-is-verified-and-what-is-not) and the
-> [verification checklist](#verification-checklist-with-the-cewe-application).
+> **Status (December 2026):** automated tests on synthetic projects (Linux + Windows) plus a first manual
+> check with **CEWE.DK Fotoprogram 8.1.3 on Windows**: copies of a real `.mcf` and `.mcfx` project edited
+> by the server open correctly in CEWE. See [Compatibility](#compatibility-what-is-verified-and-what-is-not).
 
 ## How it works with CEWE
 
@@ -72,9 +71,9 @@ that file. Use `inspect_project_file` to see which format and CEWE version a pro
 Requirements: Windows 10/11, Python 3.10+ (3.12 recommended, from python.org or `winget install Python.Python.3.12`), Git.
 
 ```powershell
-cd $env:USERPROFILE
-git clone -b feature/mcp-server https://github.com/BeerBear85/cewe-layout.git
-cd cewe-layout
+cd D:\Repositories
+git clone -b feature/mcp-server https://github.com/BeerBear85/cewe-layout.git cewe_mcp
+cd cewe_mcp
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -e ".[mcp,test]"
@@ -91,17 +90,17 @@ Check the installation (runs the automated tests, about 10 seconds):
 MCP clients start the server themselves; you do not need to keep a window open. The command is:
 
 ```powershell
-C:\Users\<you>\cewe-layout\.venv\Scripts\python.exe -m cewe_layout.mcp_server
+D:\Repositories\cewe_mcp\.venv\Scripts\python.exe -m cewe_layout.mcp_server
 ```
 
-(equivalently `C:\Users\<you>\cewe-layout\.venv\Scripts\cewe-mcp.exe`). Started by hand it waits silently
+(equivalently `D:\Repositories\cewe_mcp\.venv\Scripts\cewe-mcp.exe`). Started by hand it waits silently
 for MCP messages on stdin; stop it with Ctrl+C. Logs go to stderr; set `CEWE_MCP_LOGLEVEL=INFO` for more.
 
-To try the tools interactively: `npx @modelcontextprotocol/inspector C:\Users\<you>\cewe-layout\.venv\Scripts\cewe-mcp.exe`.
+To try the tools interactively: `npx @modelcontextprotocol/inspector D:\Repositories\cewe_mcp\.venv\Scripts\cewe-mcp.exe`.
 
 ## Client configuration
 
-Replace `<you>` with your Windows user name. In JSON, backslashes must be doubled.
+Adjust the path if you cloned elsewhere. In JSON, backslashes must be doubled.
 
 ### Claude Desktop
 
@@ -111,7 +110,7 @@ File: `%APPDATA%\Claude\claude_desktop_config.json` (Claude Desktop → Settings
 {
   "mcpServers": {
     "cewe-photobook": {
-      "command": "C:\\Users\\<you>\\cewe-layout\\.venv\\Scripts\\python.exe",
+      "command": "D:\\Repositories\\cewe_mcp\\.venv\\Scripts\\python.exe",
       "args": ["-m", "cewe_layout.mcp_server"],
       "env": { "CEWE_MCP_WHEN_CEWE_RUNNING": "warn" }
     }
@@ -126,14 +125,14 @@ Restart Claude Desktop completely (also from the system tray) after editing.
 Either run once:
 
 ```powershell
-codex mcp add cewe-photobook -- C:\Users\<you>\cewe-layout\.venv\Scripts\python.exe -m cewe_layout.mcp_server
+codex mcp add cewe-photobook -- D:\Repositories\cewe_mcp\.venv\Scripts\python.exe -m cewe_layout.mcp_server
 ```
 
 or add to `%USERPROFILE%\.codex\config.toml`:
 
 ```toml
 [mcp_servers.cewe-photobook]
-command = 'C:\Users\<you>\cewe-layout\.venv\Scripts\python.exe'
+command = 'D:\Repositories\cewe_mcp\.venv\Scripts\python.exe'
 args = ["-m", "cewe_layout.mcp_server"]
 startup_timeout_sec = 30
 tool_timeout_sec = 300     # layouts of large pages and draft books can take a while
@@ -203,18 +202,23 @@ and can only be created correctly by CEWE. So:
 
 ## Compatibility: what is verified and what is not
 
-| Area | Automated tests (synthetic projects, Linux + Windows) | Verified in the CEWE app |
-|---|---|---|
-| Read `.mcf`, `.xmcf`, `.mcfx` | yes | **not yet** |
-| Write `.mcf` / `.xmcf` (minimal in-place XML edits) | yes, re-read by QLayout's parser | **not yet** (QLayout's author uses the same edit approach with CEWE 8.0.x on macOS) |
-| Write `.mcfx` | yes (round trip through SQLite) | **not yet – experimental** |
-| New text boxes (Qt rich text) | yes | **not yet** |
-| Spread reordering | yes | **not yet** |
-| Lost-update / running-CEWE / file-in-use checks | yes (simulated; file-in-use on Windows) | **not yet** |
+Tested installation: **CEWE.DK Fotoprogram 8.1.3** (build 20261103), Windows 11, product
+"CEWE FOTOBOG stor Hardcover" (`productname="ALB15"`, page 205 × 270 mm, 26 pages). Default save format
+is `.mcfx`; *Save as* `.mcf` writes `<name>.mcf` + `<name>_mcf-Dateien\`.
 
-The synthetic test projects follow `docs/PHOTOBOOK_STRUCTURE.md`; they are not byte-identical to CEWE
-files. Real-world differences (e.g. extra page elements, other `imagedir` conventions) can show up only
-with a real project.
+| Area | Automated tests (synthetic) | Checked in CEWE 8.1.3 |
+|---|---|---|
+| Read `.mcf` / `.mcfx` written by CEWE | yes | yes (real example project) |
+| Copies edited by the server open in CEWE: 3 new photos + weighted auto layout, positioned photo, 2-line caption, edited cover text, enlarged back-cover photo (crop kept), spread move | yes | **yes, both `.mcf` and `.mcfx`** (opened, pages displayed correctly) |
+| `.mcfx` container layout (4 MiB document row, CRLF, `data.mcf~`, `folderid.xml`) | yes | yes (format observed; written copy opens) |
+| Saving in CEWE after server edits, then continuing with the server (round trip) | yes (simulated) | **not yet** |
+| Ordering a book made with the server | n/a | **not tested** (manual, at your own discretion) |
+| CEWE holds `.mcfx` open while the book is open → `save_book` refuses | yes (Windows) | yes |
+| CEWE does **not** hold `.mcf` open → only process + fingerprint checks protect it | yes | yes |
+
+CEWE 8.1.3 projects contain *smart layout* areas on every page and spine text/logo areas on the cover.
+The server leaves them untouched and does not list them. Whether CEWE's smart layout ever re-arranges
+photos placed by the server has not been observed so far (it did not on opening).
 
 ### Verification checklist with the CEWE application
 
