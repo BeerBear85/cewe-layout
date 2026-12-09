@@ -325,3 +325,29 @@ def test_weights_persist_in_sidecar(xmcf):
     assert book.sidecar_path.exists() and book.sidecar_path.parent == book.loc.project_path.parent
     again = Book(project_io.prepare_project(book.loc.project_path, work_on_copy=False))
     assert items(again, 2, "photo")[0]["weight"] == 4
+
+
+def test_cewe813_structure(tmp_path):
+    """Smart-layout/spine areas are preserved and ignored; CRLF and the .mcfx document layout are kept."""
+    src = make_mcfx(tmp_path / "Real.mcfx", cewe813=True)
+    book = open_copy(src)
+    assert book.crlf
+    assert all(i["type"] in ("photo", "text") for p in book.page_ids() for i in items(book, p))
+    assert [i["text"] for i in items(book, "F", "text")] == ["Cover title"]
+    res = book.auto_layout("F", seed=1)                       # must not move spine areas
+    spine = [a for a in book.root.iter("area") if a.get("areatype") == "spinetextarea"][0]
+    assert spine.find("position").get("left") == "927.5"
+    book.clear_page(4)
+    assert len([a for a in book.geom(4).elem.findall("area") if a.get("areatype") == "smartlayoutarea"]) == 2
+    book.move_spread(4, 2)
+    book.save()
+    con = sqlite3.connect(str(book.loc.project_path))
+    doc, lm = con.execute("SELECT Data, LastModified FROM Files WHERE Filename='data.mcf'").fetchone()
+    names = {r[0] for r in con.execute("SELECT Filename FROM Files")}
+    con.close()
+    assert len(doc) == 4 * 1024 * 1024 and lm == 0
+    end = doc.find(b"</fotobook>")
+    assert doc[end:end + 14] == b"</fotobook>\r\n\x00" and doc[end + 14:end + 20] == b"\xfb" * 6
+    xml = doc[:end]
+    assert b"\r\n" in xml and b"\n" not in xml.replace(b"\r\n", b"")
+    assert {"data.mcf~", "folderid.xml"} <= names

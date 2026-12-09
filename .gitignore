@@ -53,3 +53,6 @@ QLayout-1.2.0.dmg
 .venv/
 *.egg-info/
 *.cewe-mcp.json
+*_mcf-Dateien/
+*_mcf-files/
+*_mcf-filer/

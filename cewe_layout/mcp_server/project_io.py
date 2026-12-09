@@ -140,6 +140,23 @@ def mcfx_extract(mcfx_path: Path, dest_dir: Path) -> tuple[Path, str]:
     return dest_dir / _safe_member_path(mcf_member), mcf_member
 
 
+MCFX_DOC_BLOCK = 4 * 1024 * 1024
+MCFX_DOC_PAD = b"\xfb"
+
+
+def document_blob(xml_bytes: bytes, reserved: int = 0) -> bytes:
+    """Lay out the XML like CEWE 8.1.3 does in .mcfx: '...</fotobook>' + CRLF + NUL, then 0xFB padding
+    up to the reserved size (4 MiB blocks). Observed in a project saved by CEWE.DK Fotoprogram 8.1.3."""
+    end = xml_bytes.rfind(b"</fotobook>")
+    if end == -1:
+        raise ValueError("document has no </fotobook> end tag")
+    body = xml_bytes[: end + len(b"</fotobook>")] + b"\r\n\x00"
+    size = max(reserved, MCFX_DOC_BLOCK)
+    while size < len(body):
+        size += MCFX_DOC_BLOCK
+    return body + MCFX_DOC_PAD * (size - len(body))
+
+
 def mcfx_write(template_mcfx: Path, out_mcfx: Path, mcf_member: str, mcf_bytes: bytes,
                extracted_dir: Path) -> dict:
     """EXPERIMENTAL: write a new .mcfx based on template_mcfx.
@@ -160,9 +177,11 @@ def mcfx_write(template_mcfx: Path, out_mcfx: Path, mcf_member: str, mcf_bytes: 
             required = [name for name, c in cols.items()
                         if c[3] and c[4] is None and not c[5] and name not in ("Filename", "Data", "LastModified")]
             existing = {r[0] for r in con.execute("SELECT Filename FROM Files")}
+            old = con.execute("SELECT length(Data) FROM Files WHERE Filename = ?", (mcf_member,)).fetchone()
+            doc = document_blob(mcf_bytes, old[0] if old and old[0] else 0)
             with con:
-                con.execute("UPDATE Files SET Data = ?, LastModified = ? WHERE Filename = ?",
-                            (sqlite3.Binary(mcf_bytes), now_ms, mcf_member))
+                # LastModified of the document row is left as CEWE wrote it (CEWE 8.1.3 writes 0 there)
+                con.execute("UPDATE Files SET Data = ? WHERE Filename = ?", (sqlite3.Binary(doc), mcf_member))
                 for f in sorted(Path(extracted_dir).rglob("*")):
                     if not f.is_file():
                         continue

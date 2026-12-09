@@ -12,7 +12,7 @@ from typing import Optional
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from .book import Book, MCP_ID_ATTR, _f
+from .book import Book, MCP_ID_ATTR, _f, is_photo_area, is_text_area
 
 try:  # HEIC support if available
     from pillow_heif import register_heif_opener
@@ -97,7 +97,7 @@ def render_page(book: Book, page, width_px: int = 1000, show_labels: bool = True
         h = _f(pos.get("height")) * s
         box = [int(l), int(t), int(l + w), int(t + h)]
         img_el = a.find("image")
-        if img_el is not None:
+        if is_photo_area(a):
             fn = img_el.get("filename") or ""
             path = book.image_path(fn) if fn else None
             im = _load_image(str(path), 2400) if path else None
@@ -123,7 +123,7 @@ def render_page(book: Book, page, width_px: int = 1000, show_labels: bool = True
                 draw.rectangle(box, fill=(210, 210, 210), outline=(150, 150, 150))
                 draw.line([box[0], box[1], box[2], box[3]], fill=(160, 160, 160))
                 draw.line([box[0], box[3], box[2], box[1]], fill=(160, 160, 160))
-        elif a.find("text") is not None:
+        elif is_text_area(a):
             from .book import plain_text
             from cewe_layout.mcf_io.mcf_parser import _parseTextArea
             info = _parseTextArea(a, 0, 0, 0, 0, 0, g.ui)

@@ -48,7 +48,7 @@ def create_draft_book(template_path: str, photo_folder: str, output_path: Option
     n = book.content_page_count()
     pages = [p for p in range(max(1, start_page), n + 1)]
     # Only use pages that are still empty
-    empty_pages = [p for p in pages if not book._areas_of(book.geom(p))]
+    empty_pages = [p for p in pages if not book._areas_of(book.geom(p))]   # system areas don't count
     groups = _chunk_by_date(photos, photos_per_page)
     used_pages = []
     leftovers: list[dict] = []

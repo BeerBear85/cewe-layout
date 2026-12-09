@@ -49,6 +49,23 @@ ALGORITHMS = {
 }
 
 
+# CEWE "system" areas: smart-layout containers and spine elements. They are kept exactly as they are:
+# never listed as editable items, never moved by layouts, never removed by clear_page.
+SYSTEM_AREATYPES = {"smartlayoutarea", "spinelogoarea", "spinetextarea"}
+
+
+def is_system_area(area) -> bool:
+    return (area.get("areatype") or "") in SYSTEM_AREATYPES
+
+
+def is_photo_area(area) -> bool:
+    return not is_system_area(area) and area.find("image") is not None
+
+
+def is_text_area(area) -> bool:
+    return area.get("areatype") == "textarea"
+
+
 class BookError(ValueError):
     """User-facing error (bad page id, unknown item, unsupported operation)."""
 
@@ -212,6 +229,9 @@ class Book:
     def __init__(self, loc: ProjectLocation):
         self.loc = loc
         parser = etree.XMLParser(remove_blank_text=False, huge_tree=True)
+        with open(loc.mcf_path, "rb") as fh:
+            head = fh.read(4096)
+        self.crlf = b"\r\n" in head
         self.tree = etree.parse(str(loc.mcf_path), parser)
         self.root = self.tree.getroot()
         if self.root.tag != "fotobook":
@@ -298,7 +318,11 @@ class Book:
         enc = self.tree.docinfo.encoding or "UTF-8"
         body = etree.tostring(clone, encoding=enc, xml_declaration=False)
         decl = f'<?xml version="1.0" encoding="{enc}"?>\n'.encode(enc)
-        return decl + body
+        out = decl + body
+        if self.crlf:
+            # XML parsing normalises CRLF to LF; CEWE writes CRLF, so restore it
+            out = out.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") + b"\r\n"
+        return out
 
     # ------------------------------------------------------------------ pages
     def content_page_count(self) -> int:
@@ -371,11 +395,13 @@ class Book:
         rng = f"{min(nums)}..{max(nums)}" if nums else "none"
         return f"{rng}" + (f" plus covers {', '.join(covers)}" if covers else "")
 
-    def _areas_of(self, g: PageGeom) -> list:
+    def _areas_of(self, g: PageGeom, include_system: bool = False) -> list:
         out = []
         for area in g.elem.findall(".//area"):
             pos = area.find("position")
             if pos is None:
+                continue
+            if not include_system and is_system_area(area):
                 continue
             owner = determine_page_owner_of_area(_f(pos.get("left")), g.half, g.left_owner, g.right_owner)
             if owner == g.ui:
@@ -419,7 +445,7 @@ class Book:
             "z": int(_f(pos.get("zposition"), 0)),
         }
         image = area.find("image")
-        if image is not None:
+        if is_photo_area(area):
             fn = image.get("filename", "")
             d["type"] = "photo"
             d["filename"] = fn
@@ -432,7 +458,7 @@ class Book:
                 d["crop"] = {"left": _f(cut.get("left")), "top": _f(cut.get("top")), "scale": _f(cut.get("scale"), 0)}
             if aid in self.weights or fn in self.file_weights:
                 d["weight"] = self.weights.get(aid, self.file_weights.get(fn))
-        elif area.get("areatype") == "textarea" or area.find("text") is not None:
+        elif is_text_area(area):
             info = _parseTextArea(area, w, h, left, top, _f(pos.get("rotation")), g.ui)
             d["type"] = "text"
             d["text"] = plain_text(info.get("raw_html", ""))
@@ -461,7 +487,7 @@ class Book:
         for ui in self.page_ids():
             g = self.geom(ui)
             areas = self._areas_of(g)
-            photos = sum(1 for a in areas if a.find("image") is not None and a.find("image").get("filename"))
+            photos = sum(1 for a in areas if is_photo_area(a) and a.find("image").get("filename"))
             texts = [a for a in areas if a.get("areatype") == "textarea"]
             snippet = ""
             for t in texts:
@@ -872,7 +898,7 @@ class Book:
             pos = a.find("position")
             img = a.find("image")
             l, t, w, h, r = (_f(pos.get(k)) for k in ("left", "top", "width", "height", "rotation"))
-            if img is not None and img.get("filename"):
+            if is_photo_area(a) and img.get("filename"):
                 key = f"{img.get('filename')}#{a.get(MCP_ID_ATTR)}"   # unique per item
                 info = _parseImageArea(img, w, h, l, t, r, a)
                 info["filename"] = key
@@ -884,7 +910,7 @@ class Book:
                     use_slot_aspect[len(photos)] = True
                 photos.append(info)
                 photo_areas.append(a)
-            elif include_texts and a.find("text") is not None:
+            elif include_texts and is_text_area(a):
                 info = _parseTextArea(a, w, h, l, t, r, g.ui)
                 texts.append(info)
                 text_areas.append(a)
@@ -996,8 +1022,8 @@ class Book:
         contents = {}
         for s in spreads:
             prim, sec = self._spread_elems(s)
-            prim_items = [c for c in prim if c.tag in ("area", "background")]
-            sec_items = [c for c in sec if c.tag == "background"] if sec is not None else []
+            prim_items = [c for c in prim if c.tag in ("area", "background", "designElementIDs")]
+            sec_items = [c for c in sec if c.tag in ("background", "designElementIDs")] if sec is not None else []
             for c in prim_items:
                 prim.remove(c)
             for c in sec_items:
@@ -1034,7 +1060,7 @@ class Book:
 
     def clear_page(self, page, keep_texts: bool = False) -> dict:
         g = self.geom(page)
-        areas = [a for a in self._areas_of(g) if not (keep_texts and a.find("text") is not None)]
+        areas = [a for a in self._areas_of(g) if not (keep_texts and is_text_area(a))]
         self._snapshot()
         for a in areas:
             a.getparent().remove(a)
@@ -1044,7 +1070,7 @@ class Book:
         n = 0
         for area in list(self.root.iter("area")):
             img = area.find("image")
-            if img is not None and not img.get("filename"):
+            if is_photo_area(area) and not img.get("filename"):
                 area.getparent().remove(area)
                 n += 1
         if n:

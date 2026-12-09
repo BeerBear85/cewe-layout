@@ -50,14 +50,37 @@ def _area_txt(left, top, w, h, text, z):
             f'foregroundColor="#ff123456" backgroundColor="#00000000"/></text></area>')
 
 
+def _smart(left, z):
+    return (f'<area areatype="smartlayoutarea"><position height="2480" left="{left}" rotation="0" top="110" '
+            f'width="1830" zposition="{z}"/><decoration/><smartlayout/></area>')
+
+
+_CEWE813 = False
+
+
 def _page(nr, typ, w, h, inner="", bg=None):
     b = f'<background designElementId="{bg}" alignment="4" type="1" rotation="0"/>' if bg else ""
+    d = f'<designElementIDs><id value="{bg}"/></designElementIDs>' if (_CEWE813 and bg) else ""
+    if _CEWE813 and typ in ("normalpage", "emptypage") and inner:
+        inner = _smart(110, 97) + _smart(w + 60, 98) + inner
+    if _CEWE813 and typ == "fullcover" and inner:
+        inner += ('<area areatype="spinetextarea"><position height="91" left="927.5" rotation="270" top="1214.5" '
+                  'width="2420" zposition="7000"/><decoration/><text>spine</text></area>'
+                  '<area areatype="spinelogoarea"><position height="91" left="1997.5" rotation="270" top="2664.5" '
+                  'width="280" zposition="6999"/><decoration/><clipart designElementId="1"/></area>')
     return (f'<page pagenr="{nr}" type="{typ}" rotation="0"><bundlesize width="{2 * w}" height="{h}"/>'
-            f'{b}{inner}</page>')
+            f'{d}{b}{inner}</page>')
 
 
-def build_book_xml(content_pages: int = 10, prefix: str = "safecontainer:/", imagedir: str = "") -> str:
-    """Pages 1..content_pages; page k (k>=2) gets one photo 'p{k}.jpg'; page 1 gets photo and text."""
+def build_book_xml(content_pages: int = 10, prefix: str = "safecontainer:/", imagedir: str = "",
+                   cewe813: bool = False) -> str:
+    """Pages 1..content_pages; page k (k>=2) gets one photo 'p{k}.jpg'; page 1 gets photo and text.
+
+    cewe813=True adds what CEWE.DK Fotoprogram 8.1.3 writes in addition: smart-layout areas on every
+    spread, spine text/logo areas on the cover, designElementIDs per page and CRLF line endings.
+    """
+    global _CEWE813
+    _CEWE813 = cewe813
     parts = [f'<?xml version="1.0" encoding="UTF-8"?>\n<fotobook art_id="12345" imagedir="{imagedir}" '
              f'productname="TEST_A4_PORTRAIT" version="4.0">',
              '<project createdWithHPSVersion="8.0.5" projectID="test"/>',
@@ -82,7 +105,11 @@ def build_book_xml(content_pages: int = 10, prefix: str = "safecontainer:/", ima
             parts.append(_page(left + 1, "normalpage", PAGE_W, PAGE_H, bg=str(300 + left + 1)))
     parts.append(_page(0, "emptypage", PAGE_W, PAGE_H))
     parts.append("</fotobook>")
-    return "".join(parts)
+    _CEWE813 = False
+    out = "".join(parts)
+    if cewe813:
+        out = out.replace("><", ">\r\n<")
+    return out
 
 
 def _photos(folder: Path, content_pages: int):
@@ -107,17 +134,24 @@ def make_mcf(folder: Path, name="Holiday", content_pages: int = 10) -> Path:
     return mcf
 
 
-def make_mcfx(path: Path, content_pages: int = 10, pad_document: bool = True) -> Path:
+def make_mcfx(path: Path, content_pages: int = 10, pad_document: bool = True, cewe813: bool = False) -> Path:
     tmp = path.parent / (path.stem + "_src")
     _photos(tmp, content_pages)
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(path))
     con.execute("CREATE TABLE Files (Filename TEXT PRIMARY KEY, Data BLOB, LastModified INTEGER)")
-    xml = build_book_xml(content_pages).encode("utf-8")
-    if pad_document:
-        xml += b"\xfb" * 1024
+    xml = build_book_xml(content_pages, cewe813=cewe813).encode("utf-8")
     now = int(time.time() * 1000)
-    con.execute("INSERT INTO Files VALUES (?,?,?)", ("data.mcf", xml, now))
+    if cewe813:   # layout observed in a CEWE 8.1.3 .mcfx
+        doc = xml + b"\r\n\x00"
+        doc += b"\xfb" * (4 * 1024 * 1024 - len(doc))
+        con.execute("INSERT INTO Files VALUES (?,?,?)", ("data.mcf", doc, 0))
+        con.execute("INSERT INTO Files VALUES (?,?,?)", ("data.mcf~", xml, now))
+        con.execute("INSERT INTO Files VALUES (?,?,?)", ("folderid.xml", b"<folderid/>", now))
+    else:
+        if pad_document:
+            xml += b"\xfb" * 1024
+        con.execute("INSERT INTO Files VALUES (?,?,?)", ("data.mcf", xml, now))
     for f in sorted(tmp.iterdir()):
         con.execute("INSERT INTO Files VALUES (?,?,?)", (f.name, f.read_bytes(), now))
     con.commit()
