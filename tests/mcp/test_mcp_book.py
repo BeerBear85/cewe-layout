@@ -287,3 +287,13 @@ def test_layout_outside_page_is_rejected(xmcf, tmp_path):
     except BookError as e:
         assert "outside the page" in str(e)
         assert items(book, 7) == before
+
+
+def test_weights_persist_in_sidecar(xmcf):
+    book = open_copy(xmcf)
+    pid = items(book, 2, "photo")[0]["id"]
+    book.set_weight(pid, 4)
+    book.save()
+    assert book.sidecar_path.exists() and book.sidecar_path.parent == book.loc.project_path.parent
+    again = Book(project_io.prepare_project(book.loc.project_path, work_on_copy=False))
+    assert items(again, 2, "photo")[0]["weight"] == 4

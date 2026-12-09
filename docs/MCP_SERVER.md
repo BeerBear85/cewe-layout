@@ -159,7 +159,11 @@ ChatGPT cannot start local stdio servers. The options are:
 
 Pages: `F` front cover, `B` back cover, `0` inside front cover, `1..N` content pages, `N+1` inside back
 cover. Coordinates are millimetres from the page's top-left corner. Weights: 1 normal, 2–3 larger,
-4–6 hero photo (photos tagged "4 star"/"5 star" in IPTC keywords get 3/5 automatically).
+4–6 hero photo (photos tagged "4 star"/"5 star" in IPTC keywords get 3/5 automatically). Weights are
+stored next to the project in `<project>.cewe-mcp.json` (never inside it, so CEWE does not see them).
+`auto_layout` without a seed runs the algorithm several times (`attempts`, default 8) and keeps the
+layout with the lowest QLayout cost (empty space + weight mismatch); it reports the seed so a layout can be
+reproduced.
 
 ### Creating a new book
 

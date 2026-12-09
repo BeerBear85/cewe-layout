@@ -221,10 +221,37 @@ class Book:
         self.single_page_mode = self.canvas_mode or self.calendar_mode
         self.imagedir = self.root.get("imagedir") or ""
         self.weights: dict[str, float] = {}       # item id -> preferred size (layout weight)
+        self.file_weights: dict[str, float] = self._load_sidecar().get("photo_weights", {})
         self.dirty = False
         self._undo: list[bytes] = []
         self._next_id = 1
         self._assign_ids()
+
+    # ------------------------------------------------------------------ sidecar (weights)
+    @property
+    def sidecar_path(self) -> Path:
+        """Weights are kept next to the project (never inside it, so CEWE never sees them)."""
+        pp = self.loc.project_path
+        return pp.with_name(pp.name + ".cewe-mcp.json")
+
+    def _load_sidecar(self) -> dict:
+        import json
+        candidates = [self.sidecar_path]
+        if self.loc.is_copy:   # a fresh working copy inherits the original's weights
+            src = self.loc.source_path
+            candidates.append(src.with_name(src.name + ".cewe-mcp.json"))
+        for c in candidates:
+            try:
+                return json.loads(c.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+        return {}
+
+    def _save_sidecar(self):
+        import json
+        if self.file_weights:
+            self.sidecar_path.write_text(json.dumps({"photo_weights": self.file_weights}, indent=1),
+                                         encoding="utf-8")
 
     # ------------------------------------------------------------------ ids / snapshots
     def _assign_ids(self):
@@ -403,8 +430,8 @@ class Book:
             cut = image.find("cutout")
             if cut is not None:
                 d["crop"] = {"left": _f(cut.get("left")), "top": _f(cut.get("top")), "scale": _f(cut.get("scale"), 0)}
-            if aid in self.weights:
-                d["weight"] = self.weights[aid]
+            if aid in self.weights or fn in self.file_weights:
+                d["weight"] = self.weights.get(aid, self.file_weights.get(fn))
         elif area.get("areatype") == "textarea" or area.find("text") is not None:
             info = _parseTextArea(area, w, h, left, top, _f(pos.get("rotation")), g.ui)
             d["type"] = "text"
@@ -691,6 +718,7 @@ class Book:
         if weight is None:
             weight = photo_weight_from_metadata(Path(source_path))
         self.weights[area.get(MCP_ID_ATTR)] = float(weight)
+        self.file_weights[filename] = float(weight)
         return self.describe_item(area, g)
 
     def replace_photo(self, item_id: str, source_path: str) -> dict:
@@ -785,6 +813,9 @@ class Book:
         if weight <= 0:
             raise BookError("weight must be positive (1 = normal, 3-6 = important)")
         self.weights[item_id] = float(weight)
+        img = area.find("image")
+        if img is not None and img.get("filename"):
+            self.file_weights[img.get("filename")] = float(weight)
         return {"id": item_id, "weight": float(weight)}
 
     def _default_weight(self, area) -> float:
@@ -792,6 +823,8 @@ class Book:
         if aid in self.weights:
             return self.weights[aid]
         image = area.find("image")
+        if image is not None and image.get("filename") in self.file_weights:
+            return self.file_weights[image.get("filename")]
         if image is not None and image.get("filename"):
             from cewe_layout.utils.file_utils import extract_metadata_from_filename
             try:
@@ -805,7 +838,7 @@ class Book:
     def auto_layout(self, page, algorithm: str = "fan", weights: Optional[dict] = None,
                     edge_gap_mm: Optional[float] = None, internal_gap_mm: float = 4.0,
                     include_texts: bool = True, seed: Optional[int] = None, spread: bool = False,
-                    **algo_kwargs) -> dict:
+                    attempts: int = 8, **algo_kwargs) -> dict:
         from cewe_layout.collage_wrapper import generate_layout_for_page
         from cewe_layout.algorithms import fan_layout, collage_generator, gridify, gap_perfecter, \
             long_gap_perfecter, tree_builder
@@ -864,27 +897,46 @@ class Book:
         if edge_gap_mm is None:
             edge_gap_mm = -3.0 if full_bleed and not spread else 10.0
         edge_gap = make_uniform_edge_gap(units(edge_gap_mm))
-        if seed is not None:
-            random.seed(seed)
-            try:
-                import numpy as np
-                np.random.seed(seed)
-            except Exception:
-                pass
-        algo = algos[algorithm](**algo_kwargs)
-        ok, new_photos, new_texts, err = generate_layout_for_page(
-            photos, page_w, g.height, dims, algorithm=algo, preferred_sizes=preferred,
-            edge_gap=edge_gap, internal_gap=units(internal_gap_mm), texts=texts,
-            use_slot_aspect=use_slot_aspect, origin_left=origin, pageno=g.ui, has_full_bleed=full_bleed,
-        )
-        if not ok:
-            raise BookError(f"Layout failed: {err}")
+        from cewe_layout.utils.layout_utils import evaluate_layout_from_photos_texts
+        refine = algorithm in ("gridify", "gap_perfecter", "long_gap_perfecter", "tree_builder")
+        if seed is not None or refine:
+            seeds = [seed]
+        else:
+            seeds = [random.randrange(1_000_000) for _ in range(max(1, int(attempts)))]
+        best = None
+        last_err = ""
         tol = 35.0   # allow up to 3 mm bleed plus rounding
-        for r in list(new_photos) + list(new_texts):
-            if (r["area_left"] < -tol or r["area_top"] < -tol or r["area_left"] + r["area_width"] > page_w + tol
-                    or r["area_top"] + r["area_height"] > g.height + tol):
-                raise BookError(f"The '{algorithm}' algorithm produced a layout outside the page; nothing was "
-                                f"changed. Try algorithm='fan' or another seed.")
+        for sd in seeds:
+            if sd is not None:
+                random.seed(sd)
+                try:
+                    import numpy as np
+                    np.random.seed(sd)
+                except Exception:
+                    pass
+            algo = algos[algorithm](**algo_kwargs)
+            ok, cand_p, cand_t, err = generate_layout_for_page(
+                photos, page_w, g.height, dims, algorithm=algo, preferred_sizes=preferred,
+                edge_gap=edge_gap, internal_gap=units(internal_gap_mm), texts=texts,
+                use_slot_aspect=use_slot_aspect, origin_left=origin, pageno=g.ui, has_full_bleed=full_bleed,
+            )
+            if not ok:
+                last_err = err
+                continue
+            if any(r["area_left"] < -tol or r["area_top"] < -tol or r["area_left"] + r["area_width"] > page_w + tol
+                   or r["area_top"] + r["area_height"] > g.height + tol for r in list(cand_p) + list(cand_t)):
+                last_err = (f"The '{algorithm}' algorithm produced a layout outside the page; nothing was "
+                            f"changed. Try algorithm='fan' or another seed.")
+                continue
+            shift = lambda lst: [dict(r, area_left=r["area_left"] + origin) for r in lst]
+            cost = evaluate_layout_from_photos_texts(
+                shift(cand_p), shift(cand_t), page_w, g.height, origin, preferred, edge_gap,
+                units(internal_gap_mm), is_spread=full_bleed)
+            if best is None or cost.total_cost < best[0].total_cost:
+                best = (cost, cand_p, cand_t, sd)
+        if best is None:
+            raise BookError(last_err or "Layout failed")
+        cost, new_photos, new_texts, used_seed = best
         self._snapshot()
         for a, p in zip(photo_areas, new_photos):
             self._set_position(a, origin + p["area_left"], p["area_top"], p["area_width"], p["area_height"])
@@ -892,6 +944,9 @@ class Book:
             self._set_position(a, origin + t["area_left"], t["area_top"], t["area_width"], t["area_height"])
         res = self.page_info(g.ui)
         res["algorithm"] = algorithm
+        res["seed"] = used_seed
+        res["empty_space_percent"] = round(cost.empty_space_fraction * 100, 1)
+        res["layout_cost"] = round(cost.total_cost, 2)
         res["weights_used"] = {a.get(MCP_ID_ATTR): preferred[p["filename"]] for p, a in zip(photos, photo_areas)}
         return res
 
@@ -1028,6 +1083,7 @@ class Book:
         if missing:
             warnings.append(f"{len(missing)} referenced photo file(s) not found: {missing[:5]}")
         self.loc.fingerprint = project_io.fingerprint(self.loc)
+        self._save_sidecar()
         self.dirty = False
         result["warnings"] = warnings
         return result

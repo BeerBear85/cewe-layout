@@ -52,3 +52,4 @@ QLayout-1.2.0.dmg
 *.HEIC
 .venv/
 *.egg-info/
+*.cewe-mcp.json

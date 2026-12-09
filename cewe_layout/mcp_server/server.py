@@ -233,16 +233,19 @@ def set_weight(item_id: str, weight: float) -> dict:
 @tool()
 def auto_layout(page: str, algorithm: str = "fan", weights: Optional[dict[str, float]] = None,
                 edge_gap_mm: Optional[float] = None, internal_gap_mm: float = 4.0,
-                include_texts: bool = True, seed: Optional[int] = None, spread: bool = False) -> dict:
+                include_texts: bool = True, seed: Optional[int] = None, spread: bool = False,
+                attempts: int = 8) -> dict:
     """Re-arrange all photos (and text boxes) on a page with QLayout's algorithms.
 
     algorithm: fan (default, genetic algorithm honouring weights), collage, gridify, gap_perfecter,
     long_gap_perfecter, tree_builder. weights: {item_id: weight}. edge_gap_mm: page margin (-3 = full
     bleed; default 10, covers -3). spread=true lays out both pages of the spread as one canvas.
-    Run again with another seed for an alternative layout; use undo to go back.
+    Without seed, `attempts` random runs are made and the best one (QLayout's cost function: empty space
+    and weight match) is kept; the result reports the seed and empty space. Give a seed to reproduce a
+    layout; call again without seed for an alternative; use undo to go back.
     """
     return _book().auto_layout(page, algorithm, weights, edge_gap_mm, internal_gap_mm, include_texts,
-                               seed, spread)
+                               seed, spread, attempts)
 
 
 @tool()
