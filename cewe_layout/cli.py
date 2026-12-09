@@ -141,7 +141,9 @@ def main():
         sys.exit(1)
 
     pages = extract_pages_info(root)
-    for pageNo, info in pages:
+    for page in pages:
+        pageNo = page.get_page_number()
+        info = page.get_page_info()
         photos = info['photos']
         print(f"Page {pageNo}: {len(photos)} photos")
         for idx, p in enumerate(photos, start=1):
